@@ -1,11 +1,14 @@
 import base64
 import io
 import os
+import tempfile
 import unittest
 
 from PIL import Image, ImageDraw
 
 import app as spider_app
+import evaluate as spider_eval
+import train as spider_train
 
 
 def make_drawn_digit_data_url(digit_shape: str = "7") -> str:
@@ -185,6 +188,46 @@ class SpiderSenseTests(unittest.TestCase):
         self.assertEqual(data["villain"], "Electro (Noise)")
         self.assertTrue(data["shield"]["enabled"])
         self.assertTrue(data["shield"]["defended_image"].startswith("data:image/png;base64,"))
+        self.assertIn("hardened_model_active", data["shield"])
+        self.assertIn("defense_mode", data["shield"])
+
+    def test_hardened_shield_model_is_active_when_present(self):
+        if os.path.exists("spider_sense_shielded.keras"):
+            res = self.client.post("/predict", json={"image": make_drawn_digit_data_url("0"), "shield": True})
+            self.assertEqual(res.status_code, 200)
+            shield = res.get_json()["shield"]
+            self.assertTrue(shield["hardened_model_active"])
+            self.assertEqual(shield["defense_mode"], "Hardened CNN + Feature Squeezing")
+
+    def test_train_script_offline_demo_saves_valid_model(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = os.path.join(tmpdir, "demo_shield.keras")
+            summary = spider_train.train_model(
+                mode="shielded",
+                epochs=1,
+                batch_size=32,
+                pgd_steps=2,
+                output_path=out_path,
+                offline_demo=True,
+                max_train=64,
+                max_test=20,
+            )
+            self.assertTrue(os.path.exists(out_path))
+            self.assertEqual(summary["mode"], "shielded")
+            self.assertIn("test_clean_acc", summary)
+            self.assertIn("test_fgsm_025_acc", summary)
+
+    def test_evaluate_script_runs_synthetic_scorecard(self):
+        report = spider_eval.run_evaluation(
+            dataset="synthetic",
+            samples=10,
+            epsilons=[0.25],
+            pgd_steps=3,
+        )
+        self.assertEqual(report["dataset"], "synthetic")
+        self.assertEqual(report["samples"], 10)
+        self.assertGreaterEqual(len(report["robustness"]), 4)
+        self.assertGreaterEqual(len(report["api_health"]), 6)
 
     def test_attack_with_web_shield_neutralizes_fgsm(self):
         res = self.client.post(

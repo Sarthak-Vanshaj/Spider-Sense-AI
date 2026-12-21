@@ -3,9 +3,24 @@ import binascii
 from collections import defaultdict, deque
 import io
 import os
+from pathlib import Path
 import re
+import tempfile
 import threading
 import time
+
+# Ensure Keras has a writable home even inside restricted environments
+_default_keras_dir = Path.home() / ".keras"
+if not os.environ.get("KERAS_HOME"):
+    try:
+        _default_keras_dir.mkdir(parents=True, exist_ok=True)
+        _probe = _default_keras_dir / ".write_probe"
+        _probe.touch()
+        _probe.unlink()
+    except OSError:
+        _fallback = Path(tempfile.gettempdir()) / "spider_sense_keras"
+        _fallback.mkdir(parents=True, exist_ok=True)
+        os.environ["KERAS_HOME"] = str(_fallback)
 
 from flask import Flask, jsonify, render_template, request
 import numpy as np
@@ -78,6 +93,14 @@ def is_rate_limited(client_ip: str, limit: int, window_seconds: int = 60) -> boo
 
 print("🕷 Loading Spider-Sense Model...")
 model = tf.keras.models.load_model("spider_sense_model.keras")
+SHIELDED_MODEL_PATH = "spider_sense_shielded.keras"
+shield_model = (
+    tf.keras.models.load_model(SHIELDED_MODEL_PATH)
+    if os.path.exists(SHIELDED_MODEL_PATH)
+    else None
+)
+if shield_model is not None:
+    print("🛡 Hardened Web Shield Model Loaded!")
 print("✅ Spider-Sense Ready!")
 
 loss_object = tf.keras.losses.SparseCategoricalCrossentropy()
@@ -246,17 +269,25 @@ def sanitize_input_for_shield(image_tensor: np.ndarray) -> tuple[np.ndarray, flo
 
 
 def evaluate_web_shield(image_tensor: np.ndarray, raw_probs: np.ndarray) -> dict:
-    """Run Web Shield feature squeezing, divergence analysis, and sanitized inference."""
+    """Run Web Shield feature squeezing, divergence analysis, and hardened-model inference."""
     sanitized_tensor, haze_ratio = sanitize_input_for_shield(image_tensor)
-    shield_probs = model.predict(sanitized_tensor, verbose=0)[0]
+    baseline_sq_probs = model.predict(sanitized_tensor, verbose=0)[0]
 
     raw_digit = int(np.argmax(raw_probs))
     raw_confidence = float(np.max(raw_probs))
+
+    if shield_model is not None:
+        shield_probs = shield_model.predict(sanitized_tensor, verbose=0)[0]
+        defense_mode = "Hardened CNN + Feature Squeezing"
+    else:
+        shield_probs = baseline_sq_probs
+        defense_mode = "Feature Squeezing"
+
     defended_digit = int(np.argmax(shield_probs))
     defended_confidence = float(np.max(shield_probs))
 
-    l1_divergence = float(np.sum(np.abs(raw_probs - shield_probs)))
-    label_mismatch = raw_digit != defended_digit
+    l1_divergence = float(np.sum(np.abs(raw_probs - baseline_sq_probs)))
+    label_mismatch = raw_digit != int(np.argmax(baseline_sq_probs))
     anomaly_detected = (
         l1_divergence >= SHIELD_L1_THRESHOLD
         or haze_ratio >= SHIELD_HAZE_THRESHOLD
@@ -266,6 +297,8 @@ def evaluate_web_shield(image_tensor: np.ndarray, raw_probs: np.ndarray) -> dict
     return {
         "sanitized_tensor": sanitized_tensor,
         "shield_probs": shield_probs,
+        "hardened_model_active": shield_model is not None,
+        "defense_mode": defense_mode,
         "raw_digit": raw_digit,
         "raw_confidence": round(raw_confidence * 100.0, 2),
         "defended_digit": defended_digit,
@@ -425,6 +458,8 @@ def predict():
         active_probs = shield_eval["shield_probs"]
         shield_info = {
             "enabled": True,
+            "hardened_model_active": shield_eval["hardened_model_active"],
+            "defense_mode": shield_eval["defense_mode"],
             "anomaly_detected": shield_eval["anomaly_detected"],
             "l1_divergence": shield_eval["l1_divergence"],
             "haze_ratio": shield_eval["haze_ratio"],
@@ -542,6 +577,8 @@ def attack():
         attack_success = not neutralized
         shield_info = {
             "enabled": True,
+            "hardened_model_active": shield_eval["hardened_model_active"],
+            "defense_mode": shield_eval["defense_mode"],
             "attack_neutralized": neutralized,
             "recovered": recovered,
             "anomaly_detected": anomaly_caught,

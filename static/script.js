@@ -217,8 +217,8 @@ function toggleWebShield() {
         shieldCardEl.classList.add("pulse-shield");
         shieldButton.classList.add("shield-armed");
         if (shieldPillEl) shieldPillEl.textContent = "ON";
-        shieldButtonSubEl.textContent = "ACTIVE — Feature Squeezing ON";
-        logEvent("Web Shield ARMED: feature squeezing & anomaly detection online.");
+        shieldButtonSubEl.textContent = "ACTIVE — Hardened Defense ON";
+        logEvent("Web Shield ARMED: hardened CNN & feature squeezing online.");
     } else {
         shieldStatusEl.textContent = "STANDBY";
         shieldCardEl.classList.remove("pulse-shield");
@@ -493,6 +493,11 @@ function generateThreatReport(result) {
         );
         createOracleRow(
             grid,
+            "Defense Engine",
+            result.shield.defense_mode || "Feature Squeezing"
+        );
+        createOracleRow(
+            grid,
             "Shield Telemetry",
             `L1: ${result.shield.l1_divergence} | Haze: ${result.shield.haze_ratio}%`
         );
@@ -602,6 +607,11 @@ function renderAttackReport(result) {
             grid,
             "Web Shield Defended",
             `Digit ${result.shield.defended_digit} (${result.shield.defended_confidence}%)`
+        );
+        createOracleRow(
+            grid,
+            "Defense Engine",
+            result.shield.defense_mode || "Feature Squeezing"
         );
         createOracleRow(
             grid,
